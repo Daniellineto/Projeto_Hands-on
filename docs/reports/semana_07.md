@@ -44,7 +44,19 @@
 
 ---
 
-## 3. Relatório de Lint, Simulação e Entrega (`rtl-v1.0`)
+## 3. Resultados da Simulação de Ponta a Ponta (`minisoc_top_tb.sv` — Synopsys VCS)
+
+A simulação integrada no Synopsys VCS encerrou em `254632250 ps` (`254,63225 µs`) com **0 erros e 16/16 verificações aprovadas (`OVERALL RESULT: PASS`)**, percorrendo todo o fluxo de 14 passos da Seção 9 nos quatro divisores do PLL:
+
+| Caso de Teste | Divisor PLL | Blocos / Modo | `AES_STATUS` Lido via SPI | Resultado |
+| :--- | :---: | :---: | :---: | :---: |
+| **`TEST 1` — Bootstrap SPI** | Desabilitado | Leitura `VERSION` (`0x0D`) | `VERSION = 32'h00010000` | **PASS** |
+| **`TEST 2` — Fluxo 14 Passos ECB** | `/4` (500 MHz) | 4 blocos (`ENC` + `DEC`) | `32'h00000022` (`BLOCKS_DONE=4`, `DONE=1`, `ERR=0`) | **PASS (4/4)** |
+| **`TEST 3` — Fluxo 14 Passos CBC** | `/8` (250 MHz) | 4 blocos (`ENC` + `DEC`) | `32'h00000022` (`BLOCKS_DONE=4`, `DONE=1`, `ERR=0`) | **PASS (4/4)** |
+| **`TEST 4` — Fluxo 14 Passos CTR** | `/2` (1000 MHz) | 4 blocos (`ENC` + `DEC`) | `32'h00000022` (`BLOCKS_DONE=4`, `DONE=1`, `ERR=0`) | **PASS (4/4)** |
+| **`TEST 5` — Erro SPI e Recuperação** | `/4` $\rightarrow$ `/1` (2 GHz) | `NUM_BLOCKS=0`, `MODE=110` $\rightarrow$ `ECB 1 blk` | `32'h00000004` (`ERR=1`) $\rightarrow$ `32'h0000000a` (`BLOCKS_DONE=1`, `DONE=1`) | **PASS (1/1)** |
+
+## 4. Relatório de Lint, Ondas e Entrega (`rtl-v1.0`)
 
 **Comandos de execução no servidor Synopsys:**
 ```bash
