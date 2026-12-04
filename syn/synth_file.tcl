@@ -114,7 +114,7 @@ redirect reports/timing_pre.rpt {
 }
 
 # ------------------------------------------------------------
-# 7. Síntese Lógica (Compile Ultra)
+# 7. Síntese Lógica (Compile Ultra - Timing High Effort)
 # ------------------------------------------------------------
 puts "\n=================================================="
 puts "INICIANDO SÍNTESE (COMPILE ULTRA) - ${DESIGN_NAME}"
@@ -122,7 +122,10 @@ puts "=================================================="
 
 set_svf reports/${DESIGN_NAME}.svf
 
-compile_ultra
+# Limitar fanout para eliminar gargalos de interconexão (Wire Load Model)
+set_max_fanout 16 [current_design]
+
+compile_ultra -timing_high_effort_script
 
 # ------------------------------------------------------------
 # 8. Relatórios Pós-Síntese
