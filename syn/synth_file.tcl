@@ -47,6 +47,7 @@ set RTL_FILES [list \
     ../rtl/minisoc_spi/minisoc_spi.sv \
     ../rtl/minisoc_pll/minisoc_pll_mock.sv \
     ../rtl/minisoc_mem/minisoc_memory.sv \
+    ../rtl/minisoc_top.sv \
 ]
 
 analyze -format sverilog $RTL_FILES
