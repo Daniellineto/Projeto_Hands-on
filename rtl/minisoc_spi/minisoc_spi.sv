@@ -164,6 +164,14 @@ module minisoc_spi #(
     // Latched read data for 2nd SPI transaction (NOP return phase)
     logic [31:0] rd_data_clk_q;
     logic [31:0] rd_mux_data;
+    logic [31:0] rd_mux_q;
+
+    // 1-Cycle Pre-Decoded Write/Read Enables (closes 2 GHz timing in clk_i)
+    logic wr_key0_q, wr_key1_q, wr_key2_q, wr_key3_q;
+    logic wr_iv0_q,  wr_iv1_q,  wr_iv2_q,  wr_iv3_q;
+    logic wr_ctr_hi_q, wr_ctr_lo_q, wr_num_blks_q;
+    logic wr_aes_ctrl_q, wr_sys_ctrl_q;
+    logic rd_capture_q;
 
     // Read Multiplexer
     always_comb begin
@@ -188,7 +196,44 @@ module minisoc_spi #(
         endcase
     end
 
-    // Sequential Register Updates
+    // Stage 1 (clk_i): Pre-decode address and pipeline read mux
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) begin
+            wr_key0_q     <= 1'b0;
+            wr_key1_q     <= 1'b0;
+            wr_key2_q     <= 1'b0;
+            wr_key3_q     <= 1'b0;
+            wr_iv0_q      <= 1'b0;
+            wr_iv1_q      <= 1'b0;
+            wr_iv2_q      <= 1'b0;
+            wr_iv3_q      <= 1'b0;
+            wr_ctr_hi_q   <= 1'b0;
+            wr_ctr_lo_q   <= 1'b0;
+            wr_num_blks_q <= 1'b0;
+            wr_aes_ctrl_q <= 1'b0;
+            wr_sys_ctrl_q <= 1'b0;
+            rd_capture_q  <= 1'b0;
+            rd_mux_q      <= 32'd0;
+        end else begin
+            wr_key0_q     <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_KEY0);
+            wr_key1_q     <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_KEY1);
+            wr_key2_q     <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_KEY2);
+            wr_key3_q     <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_KEY3);
+            wr_iv0_q      <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_IV0);
+            wr_iv1_q      <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_IV1);
+            wr_iv2_q      <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_IV2);
+            wr_iv3_q      <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_IV3);
+            wr_ctr_hi_q   <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_COUNTER_HI);
+            wr_ctr_lo_q   <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_COUNTER_LO);
+            wr_num_blks_q <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_NUM_BLOCKS);
+            wr_aes_ctrl_q <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_AES_CONTROL);
+            wr_sys_ctrl_q <= frame_valid_clk && !frame_rwb && (frame_addr == ADDR_SYSTEM_CONTROL);
+            rd_capture_q  <= frame_valid_clk &&  frame_rwb && (frame_addr != ADDR_NOP);
+            rd_mux_q      <= rd_mux_data;
+        end
+    end
+
+    // Stage 2 (clk_i): Sequential Register Updates (1-level mux per register)
     always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) begin
             key0_q        <= 32'd0;
@@ -213,44 +258,29 @@ module minisoc_spi #(
             // START is write-one-pulse: self-clears every clk_i cycle
             aes_start_q <= 1'b0;
 
-            if (frame_valid_clk) begin
-                if (!frame_rwb) begin
-                    // WRITE transaction (RWb = 0)
-                    // Read-only (0x0C, 0x0D, 0x0F), NOP (0x3F), and unmapped
-                    // addresses are ignored.
-                    case (frame_addr)
-                        ADDR_KEY0:       key0_q       <= frame_data;
-                        ADDR_KEY1:       key1_q       <= frame_data;
-                        ADDR_KEY2:       key2_q       <= frame_data;
-                        ADDR_KEY3:       key3_q       <= frame_data;
-                        ADDR_IV0:        iv0_q        <= frame_data;
-                        ADDR_IV1:        iv1_q        <= frame_data;
-                        ADDR_IV2:        iv2_q        <= frame_data;
-                        ADDR_IV3:        iv3_q        <= frame_data;
-                        ADDR_COUNTER_HI: counter_hi_q <= frame_data;
-                        ADDR_COUNTER_LO: counter_lo_q <= frame_data;
-                        ADDR_NUM_BLOCKS: num_blocks_q <= frame_data;
-                        ADDR_AES_CONTROL: begin
-                            aes_mode_q    <= frame_data[4:2];
-                            aes_decrypt_q <= frame_data[1];
-                            aes_start_q   <= frame_data[0];
-                        end
-                        ADDR_SYSTEM_CONTROL: begin
-                            mem_sel_aes_q <= frame_data[0];
-                            pll_enable_q  <= frame_data[1];
-                            pll_div_sel_q <= frame_data[3:2];
-                        end
-                        default: begin
-                            // No write action for R-only, NOP, or unmapped addresses
-                        end
-                    endcase
-                end else begin
-                    // READ request transaction (RWb = 1)
-                    // NOP (0x3F) preserves previously latched read data
-                    if (frame_addr != ADDR_NOP) begin
-                        rd_data_clk_q <= rd_mux_data;
-                    end
-                end
+            if (wr_key0_q)     key0_q       <= frame_data;
+            if (wr_key1_q)     key1_q       <= frame_data;
+            if (wr_key2_q)     key2_q       <= frame_data;
+            if (wr_key3_q)     key3_q       <= frame_data;
+            if (wr_iv0_q)      iv0_q        <= frame_data;
+            if (wr_iv1_q)      iv1_q        <= frame_data;
+            if (wr_iv2_q)      iv2_q        <= frame_data;
+            if (wr_iv3_q)      iv3_q        <= frame_data;
+            if (wr_ctr_hi_q)   counter_hi_q <= frame_data;
+            if (wr_ctr_lo_q)   counter_lo_q <= frame_data;
+            if (wr_num_blks_q) num_blocks_q <= frame_data;
+            if (wr_aes_ctrl_q) begin
+                aes_mode_q    <= frame_data[4:2];
+                aes_decrypt_q <= frame_data[1];
+                aes_start_q   <= frame_data[0];
+            end
+            if (wr_sys_ctrl_q) begin
+                mem_sel_aes_q <= frame_data[0];
+                pll_enable_q  <= frame_data[1];
+                pll_div_sel_q <= frame_data[3:2];
+            end
+            if (rd_capture_q) begin
+                rd_data_clk_q <= rd_mux_q;
             end
         end
     end

@@ -138,7 +138,7 @@ puts "=================================================="
 
 set_svf reports/${DESIGN_NAME}.svf
 
-compile_ultra -timing_high_effort_script
+compile_ultra -timing_high_effort_script -no_autoungroup
 
 # Passada incremental para eliminar eventuais violações residuais de DRC (Max Cap/Trans)
 compile_ultra -incremental -only_design_rule

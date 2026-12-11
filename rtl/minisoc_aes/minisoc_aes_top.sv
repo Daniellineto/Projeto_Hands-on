@@ -92,6 +92,7 @@ module minisoc_aes_top (
     logic         decrypt_q;
 
     logic [8:0]   blk_idx_q;
+    logic [8:0]   last_blk_idx_q;
     logic [8:0]   blocks_done_q;
     logic [127:0] rd_block_q;
     logic [127:0] wr_block_q;
@@ -249,8 +250,9 @@ module minisoc_aes_top (
             num_blocks_q  <= 32'd0;
             mode_q        <= 3'd0;
             decrypt_q     <= 1'b0;
-            blk_idx_q     <= 9'd0;
-            blocks_done_q <= 9'd0;
+            blk_idx_q      <= 9'd0;
+            last_blk_idx_q <= 9'd0;
+            blocks_done_q  <= 9'd0;
             rd_block_q    <= 128'd0;
             wr_block_q    <= 128'd0;
             busy_q        <= 1'b0;
@@ -275,12 +277,13 @@ module minisoc_aes_top (
                 ST_VALIDATE: begin
                     if (cfg_valid) begin
                         // Valid START accepted: clear sticky DONE and reset block counters
-                        done_q        <= 1'b0;
-                        error_q       <= 1'b0;
-                        blk_idx_q     <= 9'd0;
-                        blocks_done_q <= 9'd0;
-                        chain_vec_q   <= iv_q;
-                        state_q       <= ST_KEY_EXP;
+                        done_q         <= 1'b0;
+                        error_q        <= 1'b0;
+                        blk_idx_q      <= 9'd0;
+                        last_blk_idx_q <= num_blocks_q[8:0] - 9'd1;
+                        blocks_done_q  <= 9'd0;
+                        chain_vec_q    <= iv_q;
+                        state_q        <= ST_KEY_EXP;
                     end else begin
                         // Invalid configuration: assert ERROR and abort without processing
                         busy_q        <= 1'b0;
@@ -372,7 +375,7 @@ module minisoc_aes_top (
 
                 ST_CHECK_NEXT: begin
                     blocks_done_q <= blocks_done_q + 9'd1;
-                    if ((blk_idx_q + 9'd1) < num_blocks_q[8:0]) begin
+                    if (blk_idx_q != last_blk_idx_q) begin
                         blk_idx_q <= blk_idx_q + 9'd1;
                         state_q   <= ST_RD_W0;
                     end else begin
