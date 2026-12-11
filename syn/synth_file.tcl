@@ -1,17 +1,18 @@
 # ============================================================
-# Script de Síntese - Synopsys Design Compiler
+# Script de Síntese - Synopsys Design Compiler (Semana 8)
 # ============================================================
 
 # 1. Nome do módulo top-level a sintetizar
+# Padrão: minisoc_top (com minisoc_pll_mock e minisoc_memory como black-boxes)
 # Pode ser sobrescrito via variável de ambiente SYNTH_TOP:
-#   make -f scripts/MakeFile synth SYNTH_TOP=minisoc_aes_top
+#   make -f scripts/MakeFile synth_top
 #   make -f scripts/MakeFile synth_spi
 #   make -f scripts/MakeFile synth_aes_top
 #   make -f scripts/MakeFile synth_aes_dp
 if {[info exists ::env(SYNTH_TOP)] && $::env(SYNTH_TOP) ne ""} {
     set DESIGN_NAME $::env(SYNTH_TOP)
 } else {
-    set DESIGN_NAME "minisoc_aes_top"
+    set DESIGN_NAME "minisoc_top"
 }
 
 puts "\n=================================================="
@@ -30,8 +31,10 @@ set link_library "* $target_library"
 
 # ------------------------------------------------------------
 # 3. Ler e Analisar arquivos RTL (SystemVerilog)
+#    Para minisoc_top: minisoc_pll_mock e minisoc_memory são
+#    carregados como black-box stubs (syn/blackbox/*_bb.sv).
 # ------------------------------------------------------------
-set RTL_FILES [list \
+set RTL_CORE_FILES [list \
     ../rtl/minisoc_aes/minisoc_aes_sbox.sv \
     ../rtl/minisoc_aes/minisoc_aes_sub_bytes.sv \
     ../rtl/minisoc_aes/minisoc_aes_shift_rows.sv \
@@ -45,48 +48,61 @@ set RTL_FILES [list \
     ../rtl/minisoc_aes/minisoc_aes_dp.sv \
     ../rtl/minisoc_aes/minisoc_aes_top.sv \
     ../rtl/minisoc_spi/minisoc_spi.sv \
-    ../rtl/minisoc_pll/minisoc_pll_mock.sv \
-    ../rtl/minisoc_mem/minisoc_memory.sv \
-    ../rtl/minisoc_top.sv \
 ]
+
+if {$DESIGN_NAME eq "minisoc_top"} {
+    puts "Modo Top-Level: tratando minisoc_pll_mock e minisoc_memory como BLACK-BOX."
+    set RTL_FILES [concat $RTL_CORE_FILES [list \
+        blackbox/minisoc_pll_mock_bb.sv \
+        blackbox/minisoc_memory_bb.sv \
+        ../rtl/minisoc_top.sv \
+    ]]
+} else {
+    set RTL_FILES [concat $RTL_CORE_FILES [list \
+        ../rtl/minisoc_pll/minisoc_pll_mock.sv \
+        ../rtl/minisoc_mem/minisoc_memory.sv \
+    ]]
+}
 
 analyze -format sverilog $RTL_FILES
 
 # ------------------------------------------------------------
-# 4. Elaborar o módulo e vincular
+# 4. Elaborar o módulo, vincular e proteger Black-Boxes
 # ------------------------------------------------------------
 elaborate $DESIGN_NAME
 current_design $DESIGN_NAME
 link
 
+if {$DESIGN_NAME eq "minisoc_top"} {
+    set_dont_touch [get_cells {u_pll u_mem}] true
+    set_dont_touch [get_designs {minisoc_pll_mock minisoc_memory}] true
+}
+
 # ------------------------------------------------------------
-# 5. Restrições Temporais (SDC / Constraints Automáticas por Bloco)
+# 5. Restrições Temporais (SDC / Constraints)
 # ------------------------------------------------------------
 if {[file exists "${DESIGN_NAME}.sdc"]} {
+    puts "Carregando arquivo SDC dedicado: ${DESIGN_NAME}.sdc"
     read_sdc "${DESIGN_NAME}.sdc"
-} elseif {[file exists "minisoc_top.sdc"]} {
-    read_sdc "minisoc_top.sdc"
 } else {
-    # Constraints automáticas de acordo com as portas de clock do módulo
+    # Constraints automáticas para síntese de submódulos individuais
     if {$DESIGN_NAME eq "minisoc_spi"} {
-        # clk_i = 2 GHz (0.5 ns), spi_sclk_i = 25 MHz (40.0 ns), domínios assíncronos
         create_clock -name clk_i      -period 0.5  [get_ports clk_i]
         create_clock -name spi_sclk_i -period 40.0 [get_ports spi_sclk_i]
         set_clock_groups -asynchronous -group [get_clocks clk_i] -group [get_clocks spi_sclk_i]
         set_false_path -from [get_ports rst_ni]
+        set_max_fanout 16 [current_design]
     } elseif {[sizeof_collection [get_ports -quiet clk_i]] > 0} {
-        # Módulos síncronos a clk_i (minisoc_aes_top, minisoc_aes_dp, minisoc_aes_key_exp, minisoc_pll_mock)
         create_clock -name clk_i -period 2.0 [get_ports clk_i]
         if {[sizeof_collection [get_ports -quiet rst_ni]] > 0} {
             set_false_path -from [get_ports rst_ni]
         }
+        set_max_fanout 16 [current_design]
     } elseif {[sizeof_collection [get_ports -quiet ext_clk_i]] > 0} {
-        # minisoc_memory (ext_clk_i até 200 MHz = 5.0 ns, aes_clk_i = 2.0 ns)
         create_clock -name ext_clk_i -period 5.0 [get_ports ext_clk_i]
         create_clock -name aes_clk_i -period 2.0 [get_ports aes_clk_i]
         set_clock_groups -physically_exclusive -group [get_clocks ext_clk_i] -group [get_clocks aes_clk_i]
     } else {
-        # Submódulos puramente combinacionais (S-Box, SubBytes, ShiftRows, MixColumns, AddRoundKey)
         set_max_delay 2.0 -from [all_inputs] -to [all_outputs]
     }
 }
@@ -114,7 +130,7 @@ redirect reports/timing_pre.rpt {
 }
 
 # ------------------------------------------------------------
-# 7. Síntese Lógica (Compile Ultra - Timing High Effort)
+# 7. Síntese Lógica (Compile Ultra - Timing High Effort + DRC Clean)
 # ------------------------------------------------------------
 puts "\n=================================================="
 puts "INICIANDO SÍNTESE (COMPILE ULTRA) - ${DESIGN_NAME}"
@@ -122,10 +138,10 @@ puts "=================================================="
 
 set_svf reports/${DESIGN_NAME}.svf
 
-# Limitar fanout para eliminar gargalos de interconexão (Wire Load Model)
-set_max_fanout 16 [current_design]
-
 compile_ultra -timing_high_effort_script
+
+# Passada incremental para eliminar eventuais violações residuais de DRC (Max Cap/Trans)
+compile_ultra -incremental -only_design_rule
 
 # ------------------------------------------------------------
 # 8. Relatórios Pós-Síntese
@@ -154,6 +170,10 @@ redirect reports/${DESIGN_NAME}_power.rpt {
 redirect reports/report_constraint.rpt {
     report_constraint -all_violators
 }
+redirect reports/${DESIGN_NAME}_constraint.rpt {
+    report_constraint -all_violators
+}
+
 redirect reports/${DESIGN_NAME}_qor.rpt {
     report_qor
 }
@@ -165,7 +185,7 @@ write -format verilog -hierarchy -output ${DESIGN_NAME}_syn.v
 write -format ddc -hierarchy -output ${DESIGN_NAME}_syn.ddc
 
 puts "\n=================================================="
-puts "SÍNTESE CONCLUÍDA COM SUCESSO"
+puts "SÍNTESE CONCLUÍDA COM SUCESSO (${DESIGN_NAME})"
 puts "=================================================="
 puts "Netlist gerada: syn/${DESIGN_NAME}_syn.v"
 puts "Relatórios salvos em: syn/reports/"
