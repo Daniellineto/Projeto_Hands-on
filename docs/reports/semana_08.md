@@ -62,14 +62,17 @@
 
 ---
 
-## 4. Plano de Correção Documentado (Fechamento de Timing e Potência)
+## 4. Pontos a Investigar e Corrigir nos Constraints (SDC / Síntese)
 
-| Alvo | Ação de Correção | Status |
-| :--- | :--- | :---: |
-| **1. Preservar WLM de `u_spi` e `u_aes` no `minisoc_top`** | Adicionar `-no_autoungroup` em `compile_ultra -timing_high_effort_script -no_autoungroup` no [`syn/synth_file.tcl`](../../syn/synth_file.tcl). | **Aplicado no script** |
-| **2. Fechar `clk` em 2 GHz (`0,50 ns`) no `minisoc_spi`** | Inserido pipeline de 1 ciclo na pré-decodificação de escrita/leitura (`wr_*_q`, `rd_capture_q`, `rd_mux_q`) em [`rtl/minisoc_spi/minisoc_spi.sv`](../../rtl/minisoc_spi/minisoc_spi.sv), cortando o caminho crítico para `< 0,35 ns`. | **Aplicado no RTL** |
-| **3. Reduzir caminho crítico de `u_aes` (`sys_clk`)** | Substituído `(blk_idx_q + 1) < num_blocks_q` por comparação com `last_blk_idx_q` pré-calculado em [`rtl/minisoc_aes/minisoc_aes_top.sv`](../../rtl/minisoc_aes/minisoc_aes_top.sv); avaliar `-retime` (com proteção CDC), biblioteca Multi-Vt (`RVT + LVT`) ou operação em `/8` (`250 MHz`). | **Aplicado no RTL** |
-| **4. Reduzir potência de `u_key_exp`** | Habilitar inserção automática de *clock gating* (`-gate_clock`) na próxima rodada de síntese otimizada (Semana 9). | **Planejado (Semana 9)** |
+O Design Compiler não sabe como a máquina de estados (FSM) funciona — por padrão, ele assume que **todo sinal muda a cada ciclo de clock**. Por isso, vale investigar os pontos abaixo em [`syn/minisoc_top.sdc`](../../syn/minisoc_top.sdc) e [`syn/synth_file.tcl`](../../syn/synth_file.tcl):
+
+1. **Sinais de configuração estáticos (`decrypt_q`, `mode_q`, `iv_q` $\rightarrow$ `u_dp`):** o DC acha que esses sinais precisam atravessar o AES em 1 ciclo (`2 ns`), mas eles só mudam em `ST_IDLE` e só são usados pelo `u_dp` muitos ciclos depois ($\ge 16$). **Testar:** `set_multicycle_path -setup 2` / `-hold 1` para `u_aes/u_dp/*`.
+2. **Contador de 64 bits (`ctr_q + 1`):** o somador de 64 bits não precisa fechar em 1 ciclo, pois só incrementa 1 vez por bloco e fica parado por $\ge 10$ ciclos antes de ser lido. **Testar:** `set_multicycle_path -setup 2` / `-hold 1` de `u_aes/ctr_q_reg*` para `u_aes/ctr_q_reg*` e `u_aes/u_dp/*`.
+3. **Reset interno (`sys_rst_n`):** sai de um FF interno para ~2.300 FFs do AES, fazendo o DC inserir muitos buffers à toa. **Testar:** `set_ideal_network` em `rst_n` e `sys_rst_n`.
+4. **Limite de *fanout* muito baixo (`set_max_fanout 16`):** obriga a criar várias camadas de buffers nos controles da FSM, somando atraso de fio. **Testar:** subir para `set_max_fanout 32` e deixar `set_max_transition 0.25` controlar a transição.
+5. **Hierarquia (`-no_autoungroup`) e `clk` (`-0,04 ns`):** o `-no_autoungroup` global protege o `u_spi`, mas trava as otimizações internas do AES. **Testar:** trocar por `set_ungroup [get_cells u_spi] false` e dar peso maior (`group_path`) em `start_toggle_clk_q_reg` para usar células mais fortes (ou movê-lo para dentro de `u_spi`).
+
+> **O que evitar:** não colocar *multicycle* em `start_toggle_clk_q_reg` (precisa fechar em 1 ciclo), não zerar `clock_uncertainty`, e lembrar que o laço real do AES tem limite físico em `~1,96 ns` em 32 nm RVT (viável para `/4` = `500 MHz`, mas não para `/2` ou `/1` sem pipeline/LVT).
 
 ---
 
