@@ -83,7 +83,7 @@ set_output_delay -clock [get_clocks mem_clk] -min 0.1 [get_ports {mem_o_data}]
 # 6. Synthesis Optimization Constraints (Timing Closure & Fanout Control)
 # ------------------------------------------------------------------------------
 # Limit fanout to prevent high-capacitance inverter bottlenecks under WLM
-set_max_fanout     16   [current_design]
+set_max_fanout     32   [current_design]
 set_max_transition 0.25 [current_design]
 
 # Prioritize critical timing paths in both high-speed domains
