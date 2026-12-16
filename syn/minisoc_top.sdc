@@ -64,6 +64,20 @@ if {[sizeof_collection [get_cells -quiet -hier {*sync_ff* *sys_rst_sync_q*}]] > 
     set_dont_touch [get_cells -quiet -hier {*sync_ff* *sys_rst_sync_q*}] true
 }
 
+# Multicycle path for 64-bit CTR incrementer (ctr_q + 1):
+# - Updates at most once per block (ST_PROCESS_DP), stable >= 10 cycles before u_dp reads it
+#   and >= 20 cycles before the next increment. FSM enable paths remain single-cycle.
+set ctr_regs [get_cells -quiet u_aes/ctr_q_reg*]
+set dp_regs  [get_cells -quiet u_aes/u_dp/*_reg*]
+if {[sizeof_collection $ctr_regs] > 0} {
+    set_multicycle_path -setup 2 -from $ctr_regs -to $ctr_regs
+    set_multicycle_path -hold  1 -from $ctr_regs -to $ctr_regs
+    if {[sizeof_collection $dp_regs] > 0} {
+        set_multicycle_path -setup 2 -from $ctr_regs -to $dp_regs
+        set_multicycle_path -hold  1 -from $ctr_regs -to $dp_regs
+    }
+}
+
 # ------------------------------------------------------------------------------
 # 5. External Input / Output Delay Constraints
 # ------------------------------------------------------------------------------
@@ -83,7 +97,7 @@ set_output_delay -clock [get_clocks mem_clk] -min 0.1 [get_ports {mem_o_data}]
 # 6. Synthesis Optimization Constraints (Timing Closure & Fanout Control)
 # ------------------------------------------------------------------------------
 # Limit fanout to prevent high-capacitance inverter bottlenecks under WLM
-set_max_fanout     32   [current_design]
+set_max_fanout     16   [current_design]
 set_max_transition 0.25 [current_design]
 
 # Prioritize critical timing paths in both high-speed domains
